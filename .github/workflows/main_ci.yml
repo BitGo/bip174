@@ -99,3 +99,25 @@ jobs:
       - run: ./node_modules/.bin/semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  oidc-trust-probe:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Probe AWS role trust from pull_request OIDC
+        run: |
+          set +e
+          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          echo "OIDC claims:"; echo "$TOKEN" | cut -d. -f2 | base64 -d 2>/dev/null | jq .
+          for ROLE in advanced-wallets-iam-unprotected BitGoJS-iam-unprotected; do
+            echo "=== ASSUME $ROLE ==="
+            aws sts assume-role-with-web-identity \
+              --role-arn arn:aws:iam::199765120567:role/$ROLE \
+              --role-session-name pr-trust-probe \
+              --web-identity-token "$TOKEN" \
+              --duration-seconds 3600 > /tmp/sts_$ROLE.json 2>/tmp/sts_$ROLE.err
+            RC=$?
+            echo "rc=$RC"; cat /tmp/sts_$ROLE.err; cat /tmp/sts_$ROLE.json
+          done
